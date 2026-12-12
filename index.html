@@ -1022,16 +1022,16 @@ setInterval(()=>{zBeat();zHead();zDots()},3000);zBeat();
 <script>
 /* ===== v11: синхронизация через сервер (server.js) ===== */
 if(location.protocol.startsWith('http')){
-let on=false,busy=false,ver=0;const local=zDeliver;
-zDeliver=function(c,m){if(!on)return local(c,m);if(!c||!c.peer||!me)return;
+let busy=false,ver=0;
+zDeliver=function(c,m){if(!c||!c.peer||!me)return;
  const k='gg_out_'+me.phone,a=store.get(k)||[],md=m.media&&(m.media.src&&m.media.src.startsWith('data:')&&m.media.src.length<400000?m.media:{type:m.media.type,name:m.media.name});
  a.push({id:Date.now()+'-'+Math.random().toString(36).slice(2),to:c.peer,t:m.t,lab:m.lab,time:m.time,media:md||undefined});store.set(k,a)};
 async function sync(){if(!me||busy)return;busy=true;const ph=me.phone;try{
  const out=(store.get('gg_out_'+ph)||[]).slice(0,3);
  const r=await fetch('/api/sync',{method:'POST',body:JSON.stringify({phone:ph,token:store.get('gg_tok_'+ph),ver,out,online:!document.hidden&&(me.s||{}).onl!==false,user:{name:me.name,last:me.last||'',user:me.user,bio:me.bio||'',ava:me.ava||''}})});
  if(r.status===403){push('Этот номер уже занят на сервере');return}
- if(!r.ok)return;const d=await r.json();on=true;store.set('gg_tok_'+ph,d.token);
- if(d.users){ver=d.ver;store.set('gg_users',d.users)}
+ if(!r.ok)return;const d=await r.json();store.set('gg_tok_'+ph,d.token);
+ if(d.users){ver=d.ver;store.set('gg_users',Object.assign(store.get('gg_users')||{},d.users))}
  const seen={};for(const p in d.seen)seen[p]=Date.now()-d.seen[p];store.set('gg_seen',seen);
  const sent=new Set(out.map(x=>x.id));store.set('gg_out_'+ph,(store.get('gg_out_'+ph)||[]).filter(x=>!sent.has(x.id)));
  if(d.inbox.length){store.set('gg_inbox_'+ph,(store.get('gg_inbox_'+ph)||[]).concat(d.inbox));if(me&&me.phone===ph)zInbox()}

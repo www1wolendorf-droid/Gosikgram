@@ -1,21 +1,22 @@
 // Запуск: node server.js  →  http://localhost:3000
 const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
 const PORT=process.env.PORT||3000,DB=path.join(__dirname,'data.json');
-let db={users:{},tokens:{},inbox:{}},ver=1,dirty=false;const seen={};
+let db={users:{},tokens:{},inbox:{}},ver=Date.now(),dirty=false;const seen={};
 if(fs.existsSync(DB))db=JSON.parse(fs.readFileSync(DB,'utf8'));
 setInterval(()=>{if(dirty){dirty=false;fs.writeFileSync(DB,JSON.stringify(db))}},2000);
 const str=(v,n)=>typeof v==='string'?v.slice(0,n):'';
 const img=v=>typeof v==='string'&&/^data:image\/[a-z]+;base64,[A-Za-z0-9+\/=]+$/.test(v)&&v.length<300000?v:'';
 
+const PHONE=/^\+?\d{10,15}$/;
 function sync(b){
-  const ph=str(b.phone,20);if(!/^\d{10,15}$/.test(ph))return [400];
+  const ph=str(b.phone,20);if(!PHONE.test(ph))return [400];
   if(db.tokens[ph]&&db.tokens[ph]!==b.token)return [403];
   const token=db.tokens[ph]||(db.tokens[ph]=crypto.randomUUID());
   const u=b.user||{},nu={phone:ph,name:str(u.name,40),last:str(u.last,40),user:str(u.user,32),bio:str(u.bio,140),ava:img(u.ava)};
   if(JSON.stringify(db.users[ph])!==JSON.stringify(nu)){db.users[ph]=nu;ver++;dirty=true}
   if(b.online)seen[ph]=Date.now();
   for(const m of Array.isArray(b.out)?b.out:[]){
-    if(!m||!db.tokens[m.to])continue;
+    if(!m||!PHONE.test(m.to))continue;
     const md=m.media,media=md?{type:str(md.type,10),name:str(md.name,100),src:str(md.src,400000).startsWith('data:')?md.src:undefined}:undefined;
     const q=db.inbox[m.to]||(db.inbox[m.to]=[]);
     q.push({from:db.users[ph],t:str(m.t,4000),lab:str(m.lab,100)||undefined,time:str(m.time,10),media});
