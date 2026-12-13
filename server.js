@@ -7,18 +7,23 @@ setInterval(()=>{if(dirty){dirty=false;fs.writeFileSync(DB,JSON.stringify(db))}}
 const str=(v,n)=>typeof v==='string'?v.slice(0,n):'';
 const img=v=>typeof v==='string'&&/^data:image\/[a-z]+;base64,[A-Za-z0-9+\/=]+$/.test(v)&&v.length<300000?v:'';
 
+const arr=(v,n)=>Array.isArray(v)?v.slice(0,n):[];
 const num=v=>Number.isFinite(v)?v:0;
+const TYPES={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/3gpp':'3gp','audio/mpeg':'mp3','audio/mp4':'m4a','audio/ogg':'ogg','audio/wav':'wav','audio/webm':'weba','audio/aac':'aac'};
 const PHONE=/^\+?\d{10,15}$/;
 function sync(b){
   const ph=str(b.phone,20);if(!PHONE.test(ph))return [400];
   if(db.tokens[ph]&&db.tokens[ph]!==b.token)return [403];
   const token=db.tokens[ph]||(db.tokens[ph]=crypto.randomUUID());
-  const u=b.user||{},nu={phone:ph,name:str(u.name,40),last:str(u.last,40),user:str(u.user,32),bio:str(u.bio,140),ava:img(u.ava),bd:str(u.bd,12),ton:num(u.ton),music:str(u.music,60),win:{s:num((u.win||{}).s),t:num((u.win||{}).t)}};
+  const u=b.user||{},nu={phone:ph,name:str(u.name,40),last:str(u.last,40),user:str(u.user,32),bio:str(u.bio,140),ava:img(u.ava),bd:str(u.bd,12),ton:num(u.ton),music:str(u.music,60),win:{s:num((u.win||{}).s),t:num((u.win||{}).t)},
+    bots:arr(u.bots,10).map(x=>({u:str(x&&x.u,32),n:str(x&&x.n,40),d:str(x&&x.d,200),c:arr(x&&x.c,20).map(p=>[str(p&&p[0],32),str(p&&p[1],300)])})),
+    chans:arr(u.chans,5).map(x=>({u:str(x&&x.u,32),n:str(x&&x.n,60),d:str(x&&x.d,200),img:img(x&&x.img),posts:arr(x&&x.posts,30).map(p=>{const md=p&&p.media;return{t:str(p&&p.t,2000),time:str(p&&p.time,10),
+      media:md&&/^\/media\/[\w.-]+$/.test(str(md.src,100))?{type:str(md.type,10),name:str(md.name,100),src:md.src}:undefined}})}))};
   if(JSON.stringify(db.users[ph])!==JSON.stringify(nu)){db.users[ph]=nu;ver++;dirty=true}
   if(b.online)seen[ph]=Date.now();
   for(const m of Array.isArray(b.out)?b.out:[]){
     if(!m||!(m.gid||PHONE.test(m.to)))continue;
-    const md=m.media,media=md?{type:str(md.type,10),name:str(md.name,100),src:str(md.src,400000).startsWith('data:')?md.src:undefined}:undefined;
+    const md=m.media,media=md?{type:str(md.type,10),name:str(md.name,100),src:/^(data:|\/media\/[\w.-]+$)/.test(str(md.src,400000))?md.src:undefined}:undefined;
     for(const to of m.gid?Object.keys(db.tokens).filter(p=>p!==ph):[m.to]){
     const q=db.inbox[to]||(db.inbox[to]=[]);
     q.push({gid:num(m.gid)||undefined,gname:str(m.gname,40),topic:str(m.topic,40),from:db.users[ph],t:str(m.t,4000),lab:str(m.lab,100)||undefined,time:str(m.time,10),media});
@@ -37,6 +42,22 @@ http.createServer((req,res)=>{
     if(!PHONE.test(ph)||!db.tokens[ph]||db.tokens[ph]!==req.headers['x-token']){res.writeHead(403);return res.end()}
     req.on('data',c=>{size+=c.length;if(size>8e6)req.destroy();else chunks.push(c)});
     req.on('end',()=>{fs.writeFileSync(mp(ph),Buffer.concat(chunks));res.end('ok')});return;
+  }
+  if(req.method==='POST'&&url.pathname==='/api/media'){
+    const ph=url.searchParams.get('phone')||'',ext=TYPES[String(req.headers['content-type']).split(';')[0]];
+    if(!PHONE.test(ph)||!db.tokens[ph]||db.tokens[ph]!==req.headers['x-token']){res.writeHead(403);return res.end()}
+    if(!ext||+req.headers['content-length']>3e7){res.writeHead(400);return res.end()}
+    const name=crypto.randomUUID()+'.'+ext,file=path.join(__dirname,'media_'+name),out=fs.createWriteStream(file);let size=0;
+    req.on('data',c=>{size+=c.length;if(size>3e7){req.destroy();out.destroy();fs.unlink(file,()=>{})}});
+    req.pipe(out);out.on('finish',()=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({url:'/media/'+name}))});return;
+  }
+  const mm=/^\/media\/([0-9a-f-]{36}\.(\w+))$/.exec(url.pathname);
+  if(mm){
+    const file=path.join(__dirname,'media_'+mm[1]);if(!fs.existsSync(file)){res.writeHead(404);return res.end()}
+    const size=fs.statSync(file).size,r=/bytes=(\d+)-(\d*)/.exec(req.headers.range||''),from=r?+r[1]:0,to=r&&r[2]?Math.min(+r[2],size-1):size-1;
+    if(from>to){res.writeHead(416);return res.end()}
+    const h={'Content-Type':Object.keys(TYPES).find(k=>TYPES[k]===mm[2]),'Content-Length':to-from+1,'Accept-Ranges':'bytes','X-Content-Type-Options':'nosniff'};
+    if(r)h['Content-Range']=`bytes ${from}-${to}/${size}`;res.writeHead(r?206:200,h);return fs.createReadStream(file,{start:from,end:to}).pipe(res);
   }
   if(url.pathname.startsWith('/music/')){
     let ph='';try{ph=decodeURIComponent(url.pathname.slice(7))}catch(e){}
