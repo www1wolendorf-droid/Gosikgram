@@ -11,11 +11,14 @@ const arr=(v,n)=>Array.isArray(v)?v.slice(0,n):[];
 const num=v=>Number.isFinite(v)?v:0;
 const TYPES={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','video/3gpp':'3gp','audio/mpeg':'mp3','audio/mp4':'m4a','audio/ogg':'ogg','audio/wav':'wav','audio/webm':'weba','audio/aac':'aac'};
 const PHONE=/^\+?\d{10,15}$/;
+const PVK=['phone','seen','ava','voice','msg','bd','bio','music'],PVV=['Все','Контакты','Никто'];
+function okFor(u,k,v){const x=(u.priv||{})[k]||'Все';return v===u.phone||x==='Все'||(x==='Контакты'&&(u.contacts||[]).includes(v))}
+function viewOf(u,v){const c=Object.assign({},u);if(!okFor(u,'ava',v))c.ava='';if(!okFor(u,'bd',v))c.bd='';if(!okFor(u,'bio',v))c.bio='';if(!okFor(u,'music',v))c.music='';c.hidePh=!okFor(u,'phone',v);c.can={msg:okFor(u,'msg',v)&&!(u.blk||[]).includes(v),voice:okFor(u,'voice',v)};delete c.priv;delete c.contacts;delete c.blk;return c}
 function sync(b){
   const ph=str(b.phone,20);if(!PHONE.test(ph))return [400];
   if(db.tokens[ph]&&db.tokens[ph]!==b.token)return [403];
   const token=db.tokens[ph]||(db.tokens[ph]=crypto.randomUUID());
-  const u=b.user||{},nu={phone:ph,name:str(u.name,40),last:str(u.last,40),user:str(u.user,32),bio:str(u.bio,140),ava:img(u.ava),bd:str(u.bd,12),ton:num(u.ton),music:str(u.music,60),win:{s:num((u.win||{}).s),t:num((u.win||{}).t)},
+  const u=b.user||{},nu={phone:ph,name:str(u.name,40),last:str(u.last,40),user:str(u.user,32),bio:str(u.bio,140),ava:img(u.ava),bd:str(u.bd,12),priv:Object.fromEntries(PVK.map(k=>[k,PVV.includes((u.priv||{})[k])?u.priv[k]:'Все'])),contacts:arr(u.contacts,300).map(p=>str(p,20)),blk:arr(u.blk,300).map(p=>str(p,20)),ton:num(u.ton),music:str(u.music,60),win:{s:num((u.win||{}).s),t:num((u.win||{}).t)},
     bots:arr(u.bots,10).map(x=>({u:str(x&&x.u,32),n:str(x&&x.n,40),d:str(x&&x.d,200),c:arr(x&&x.c,20).map(p=>[str(p&&p[0],32),str(p&&p[1],300)])})),
     chans:arr(u.chans,5).map(x=>({u:str(x&&x.u,32),n:str(x&&x.n,60),d:str(x&&x.d,200),img:img(x&&x.img),posts:arr(x&&x.posts,30).map(p=>{const md=p&&p.media;return{t:str(p&&p.t,2000),time:str(p&&p.time,10),
       media:md&&/^\/media\/[\w.-]+$/.test(str(md.src,100))?{type:str(md.type,10),name:str(md.name,100),src:md.src}:undefined}})}))};
@@ -25,13 +28,14 @@ function sync(b){
     if(!m||!(m.gid||PHONE.test(m.to)))continue;
     const md=m.media,media=md?{type:str(md.type,10),name:str(md.name,100),src:/^(data:|\/media\/[\w.-]+$)/.test(str(md.src,400000))?md.src:undefined}:undefined;
     for(const to of m.gid?Object.keys(db.tokens).filter(p=>p!==ph):[m.to]){
+    const rc=db.users[to]||{};if((rc.blk||[]).includes(ph))continue;if(!m.gid){if(!okFor(rc,'msg',ph))continue;if(md&&md.type==='voice'&&!okFor(rc,'voice',ph))continue}
     const q=db.inbox[to]||(db.inbox[to]=[]);
-    q.push({gid:num(m.gid)||undefined,gname:str(m.gname,40),topic:str(m.topic,40),from:db.users[ph],t:str(m.t,4000),lab:str(m.lab,100)||undefined,time:str(m.time,10),media});
+    q.push({gid:num(m.gid)||undefined,gname:str(m.gname,40),topic:str(m.topic,40),from:viewOf(db.users[ph],to),t:str(m.t,4000),lab:str(m.lab,100)||undefined,time:str(m.time,10),media});
     if(q.length>200)q.shift();dirty=true;}
   }
   const inbox=db.inbox[ph]||[];if(inbox.length){delete db.inbox[ph];dirty=true}
-  const ages={};for(const p in seen)ages[p]=Date.now()-seen[p];
-  return [200,{token,ver,users:b.ver===ver?undefined:db.users,seen:ages,inbox}];
+  const ages={};for(const p in seen){if(db.users[p]&&!okFor(db.users[p],'seen',ph))continue;ages[p]=Date.now()-seen[p]}
+  return [200,{token,ver,users:b.ver===ver?undefined:Object.fromEntries(Object.entries(db.users).map(([p,u])=>[p,viewOf(u,ph)])),seen:ages,inbox}];
 }
 
 const png='image/png',FILES={'/':['index.html','text/html; charset=utf-8'],'/manifest.json':['manifest.json','application/manifest+json'],'/sw.js':['sw.js','text/javascript'],'/icon-192.png':['icon-192.png',png],'/icon-512.png':['icon-512.png',png],'/icon-mask.png':['icon-mask.png',png],'/.well-known/assetlinks.json':['assetlinks.json','application/json']};
@@ -72,6 +76,6 @@ http.createServer((req,res)=>{
   }else{
     const f=FILES[req.url.split('?')[0]],p=f&&path.join(__dirname,f[0]);
     if(!p||!fs.existsSync(p)){res.writeHead(404);return res.end()}
-    res.writeHead(200,{'Content-Type':f[1]});fs.createReadStream(p).pipe(res);
+    res.writeHead(200,{'Content-Type':f[1],'Cache-Control':'no-cache'});fs.createReadStream(p).pipe(res);
   }
 }).listen(PORT,()=>console.log('Gosikgram: http://localhost:'+PORT));
